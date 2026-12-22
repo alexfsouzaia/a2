@@ -1,6 +1,6 @@
 # A²
 
-Finanças da nossa casa: contas, cartões, contas fixas, parcelas, financiamentos, investimentos, metas e objetivos.
+Finanças da casa: contas, cartões, contas fixas, parcelas, financiamentos, investimentos (com caixinhas e criptomoedas), metas e objetivos.
 
 Created by A.F. de Souza.
 
@@ -18,4 +18,6 @@ Os dois ambientes usam **os mesmos dados e o mesmo login**: o que for lançado n
 
 - `index.html` (telas e estilos), `app.js` (funcionamento), `calc.js` (cálculos), `dados.js` (cópia no aparelho, fila sem internet e atualização ao vivo), `sw.js` (abre sem internet; só na Produção)
 - Banco: projeto Supabase `oralis`, em tabelas próprias com prefixo `a2_`. O login é comum aos dois apps, o acesso é separado. Estrutura em `supabase/`.
+- Código da próxima versão: branch `desenvolvimento`. `publicar-previa.sh` gera a pasta `previa/`.
+- Índices do Banco Central e preço das criptomoedas: funções `a2-indices` e `a2-cotacoes` no Supabase.
 - Nenhum dado financeiro fica neste repositório.

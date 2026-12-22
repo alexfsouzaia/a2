@@ -33,10 +33,16 @@ function idFixo(txt) {
 
 /* ---------- lançamentos do mês, com os previstos ---------- */
 const mesDe = l => l.cartao_id ? l.fatura : l.data.slice(0, 7);
-function recorrenteNoMes(r, ref, cartoes) {
+// previsão das contas que variam: média dos últimos 3 meses lançados
+function mediaRec(r, ref, lancs) {
+  const l = (lancs || []).filter(x => x.recorrente_id === r.id && x.mes_ref < ref && (x.pago || x.cartao_id)).sort((a, b) => b.mes_ref.localeCompare(a.mes_ref)).slice(0, 3);
+  return l.length ? r2(l.reduce((s, x) => s + N(x.valor), 0) / l.length) : N(r.valor);
+}
+function recorrenteNoMes(r, ref, cartoes, lancs) {
+  if ((r.cada_meses || 1) > 1 && difMes(r.inicio, ref) % r.cada_meses) return null;
   if (ref < r.inicio || (r.fim && ref > r.fim) || (r.pulados || []).includes(ref)) return null;
   const data = diaNoMes(ref, r.dia), c = r.cartao_id && cartoes[r.cartao_id];
-  return { id: idFixo('rec:' + r.id + ':' + ref), virtual: 'rec', tipo: r.tipo, descricao: r.descricao, valor: N(r.valor), data, pago: false, pago_em: null, conta_id: r.conta_id, conta_destino: null, cartao_id: r.cartao_id || null, fatura: c ? faturaDe(c, data) : null, categoria_id: r.categoria_id, quem: r.quem, forma: r.forma, recorrente_id: r.id, mes_ref: ref, obs: r.obs };
+  return { id: idFixo('rec:' + r.id + ':' + ref), virtual: 'rec', estimado: !!r.estimar, tipo: r.tipo, descricao: r.descricao, valor: r.estimar ? mediaRec(r, ref, lancs) : N(r.valor), data, pago: false, pago_em: null, conta_id: r.conta_id, conta_destino: null, cartao_id: r.cartao_id || null, fatura: c ? faturaDe(c, data) : null, categoria_id: r.categoria_id, quem: r.quem, forma: r.forma, recorrente_id: r.id, mes_ref: ref, obs: r.obs };
 }
 // d = {lancamentos, recorrentes, financiamentos, cartoesPor}
 function doMes(d, ym) {
@@ -44,7 +50,7 @@ function doMes(d, ym) {
   const tem = new Set(d.lancamentos.filter(l => l.recorrente_id).map(l => l.recorrente_id + l.mes_ref));
   d.recorrentes.forEach(r => (r.cartao_id ? [-2, -1, 0] : [0]).forEach(k => {
     const ref = somaMes(ym, k); if (tem.has(r.id + ref)) return;
-    const v = recorrenteNoMes(r, ref, d.cartoesPor); if (v && mesDe(v) === ym) out.push(v);
+    const v = recorrenteNoMes(r, ref, d.cartoesPor, d.lancamentos); if (v && mesDe(v) === ym) out.push(v);
   }));
   d.financiamentos.filter(f => f.ativo).forEach(f => {
     const k = difMes(f.primeira.slice(0, 7), ym); if (k < 0) return;
@@ -188,11 +194,39 @@ function fator(inv, P, base, de, ate) {
   }
   return 1;
 }
+// caixinha: até o limite rende a taxa turbinada; o que passa dele, e tudo depois do prazo, rende a taxa normal
+function rendeCaixinha(inv, P, lotes, ate) {
+  const s = P[12]; if (!lotes.length) return true; if (!s || !s.ds.length) return false;
+  const de = lotes[0].em; if (ate <= de) return true;
+  const lim = inv.limite == null ? Infinity : N(inv.limite), tx = N(inv.taxa) / 100, tb = N(inv.taxa_base ?? 100) / 100, ult = s.ds[s.ds.length - 1];
+  const dia = (d, cdi) => { const tot = lotes.reduce((a, l) => a + l.valor, 0); if (tot <= 0) return; const turbo = !inv.turbo_ate || d <= inv.turbo_ate, x = turbo ? Math.min(tot, lim) : 0, f = 1 + cdi / 100 * (x * tx + (tot - x) * tb) / tot; lotes.forEach(l => l.valor *= f); };
+  for (let k = idx(s.ds, de); k < s.ds.length && s.ds[k] < ate; k++) dia(s.ds[k], s.l[k][1]);
+  for (let d = somaDias(ult, 1) > de ? somaDias(ult, 1) : de; d < ate; d = somaDias(d, 1)) { const w = utc(d).getUTCDay(); if (w && w !== 6) dia(d, s.l[s.l.length - 1][1]); }
+  lotes.forEach(l => l.em = ate); return true;
+}
+function posCripto(inv, movs, P, hoje) {
+  let q = 0, custo = 0, real = 0, resg = 0;
+  movs.filter(m => m.investimento_id === inv.id && m.data <= hoje).sort((a, b) => a.data.localeCompare(b.data) || (a.tipo === 'aporte' ? -1 : 1)).forEach(m => {
+    const n = N(m.qtd); if (m.tipo === 'aporte') { q += n; custo += N(m.valor); }
+    else if (m.tipo === 'resgate') { const p = q > 0 ? Math.min(1, n / q) : 0; real += N(m.valor) - custo * p; resg += N(m.liquido ?? m.valor); custo *= 1 - p; q = Math.max(0, q - n); if (q < 1e-10) { q = 0; custo = 0; } }
+  });
+  const c = P.cot && P.cot[inv.moeda], bruto = c ? q * N(c.brl) : custo;
+  return { bruto: r2(bruto), aplicado: r2(custo), ganho: r2(bruto - custo), imposto: 0, liquido: r2(bruto), recebido: 0, resgatado: r2(resg), semIndice: false, semCot: !c && q > 0, ultSaldo: null, venceu: false, qtd: q, medio: q ? custo / q : 0, preco: c ? N(c.brl) : null, var24: c && c.var24 != null ? N(c.var24) : null, realizado: r2(real) };
+}
+function impostoLotes(inv, ls, hoje) {
+  let t = 0; ls.forEach(l => { const g = l.valor - l.principal; if (g <= 0) return; const d = dias(l.data, hoje), iof = inv.ir === 'regressiva' && inv.calculo !== 'manual' && d < 30 ? g * (IOF[Math.max(0, d - 1)] || 0) / 100 : 0; t += iof + (g - iof) * aliqIR(inv.ir, d); }); return t;
+}
+// quanto cai na conta se resgatar este valor (sai primeiro o que foi aplicado antes)
+function liquidoResgate(inv, movs, P, hoje, valor) {
+  let q = valor; const ls = []; posicao(inv, movs, P, hoje).lotes.forEach(l => { const x = Math.min(q, l.valor); if (x > 0) { ls.push({ data: l.data, valor: x, principal: l.principal * x / l.valor }); q -= x; } });
+  return r2(valor - impostoLotes(inv, ls, hoje));
+}
 function posicao(inv, movs, P, hoje) {
+  if (inv.calculo === 'cripto') return posCripto(inv, movs, P, hoje);
   const evs = movs.filter(m => m.investimento_id === inv.id && m.data <= hoje).sort((a, b) => a.data.localeCompare(b.data) || ({ aporte: 0, resgate: 1, rendimento: 1, saldo: 2 })[a.tipo] - ({ aporte: 0, resgate: 1, rendimento: 1, saldo: 2 })[b.tipo]);
   let lotes = [], semIndice = false, recebido = 0, ultSaldo = null, resgatado = 0;
   const fim = d => inv.vencimento && d > inv.vencimento ? inv.vencimento : d;
-  const rende = ate => lotes.forEach(l => { const a = fim(ate); if (a <= l.em) return; const f = fator(inv, P, l.data, l.em, a); if (f == null) semIndice = true; else l.valor *= f; l.em = a; });
+  const rende = ate => inv.calculo === 'caixinha' ? (rendeCaixinha(inv, P, lotes, ate) || (semIndice = true)) : lotes.forEach(l => { const a = fim(ate); if (a <= l.em) return; const f = fator(inv, P, l.data, l.em, a); if (f == null) semIndice = true; else l.valor *= f; l.em = a; });
   evs.forEach(m => {
     rende(m.data); const v = N(m.valor), tot = lotes.reduce((s, l) => s + l.valor, 0);
     if (m.tipo === 'aporte') lotes.push({ data: m.data, em: m.data, principal: v, valor: v });
@@ -201,13 +235,9 @@ function posicao(inv, movs, P, hoje) {
     else if (m.tipo === 'rendimento') recebido += N(m.liquido ?? m.valor);
   });
   rende(hoje);
-  let bruto = 0, aplicado = 0, imposto = 0;
-  lotes.forEach(l => {
-    bruto += l.valor; aplicado += l.principal; const g = l.valor - l.principal; if (g <= 0) return;
-    const d = dias(l.data, hoje), iof = inv.ir === 'regressiva' && inv.calculo !== 'manual' && d < 30 ? g * (IOF[Math.max(0, d - 1)] || 0) / 100 : 0;
-    imposto += iof + (g - iof) * aliqIR(inv.ir, d);
-  });
-  return { bruto: r2(bruto), aplicado: r2(aplicado), ganho: r2(bruto - aplicado), imposto: r2(imposto), liquido: r2(bruto - imposto), recebido: r2(recebido), resgatado: r2(resgatado), semIndice, ultSaldo, venceu: !!inv.vencimento && inv.vencimento <= hoje && bruto > 0 };
+  let bruto = 0, aplicado = 0; lotes.forEach(l => { bruto += l.valor; aplicado += l.principal; });
+  const imposto = impostoLotes(inv, lotes, hoje);
+  return { lotes, bruto: r2(bruto), aplicado: r2(aplicado), ganho: r2(bruto - aplicado), imposto: r2(imposto), liquido: r2(bruto - imposto), recebido: r2(recebido), resgatado: r2(resgatado), semIndice, ultSaldo, venceu: !!inv.vencimento && inv.vencimento <= hoje && bruto > 0 };
 }
-raiz.Calc = { N, r2, somaDias, dias, somaMes, difMes, diaNoMes, maisMeses, faturaDe, vencFatura, fechaFatura, parcelar, idFixo, mesDe, recorrenteNoMes, doMes, sinalDesp, totais, fatura, usadoCartao, saldoConta, taxaMes, tabela, resumoFin, parcelaVirtual, regraIR, aliqIR, prepIndices, posicao, uteis };
+raiz.Calc = { N, r2, somaDias, dias, somaMes, difMes, diaNoMes, maisMeses, faturaDe, vencFatura, fechaFatura, parcelar, idFixo, mesDe, recorrenteNoMes, doMes, sinalDesp, totais, fatura, usadoCartao, saldoConta, taxaMes, tabela, resumoFin, parcelaVirtual, mediaRec, liquidoResgate, regraIR, aliqIR, prepIndices, posicao, uteis };
 })(typeof window !== 'undefined' ? window : globalThis);

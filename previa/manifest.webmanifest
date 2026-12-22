@@ -1,5 +1,5 @@
 {
-  "name": "A²", "short_name": "A²", "description": "Finanças da nossa casa — Created by A.F. de Souza",
+  "name": "A²", "short_name": "A²", "description": "Created by A.F. de Souza",
   "lang": "pt-BR", "start_url": "./", "scope": "./", "display": "standalone",
   "background_color": "#060b1c", "theme_color": "#060b1c",
   "icons": [
