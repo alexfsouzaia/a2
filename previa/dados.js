@@ -23,6 +23,7 @@ function aplicar(op) {
   else if (op.o === 'upd') { if (i >= 0) l[i] = { ...l[i], ...op.r }; }
   else if (i >= 0) l.splice(i, 1);
   if (op.o === 'del') { // o banco faz o mesmo do lado dele
+    if (op.t === 'inv_mov') D.inv_mov = D.inv_mov.filter(m => m.lote_id !== op.id);
     if (op.t === 'investimentos') D.inv_mov = D.inv_mov.filter(m => m.investimento_id !== op.id);
     if (op.t === 'objetivos') { D.obj_mov = D.obj_mov.filter(m => m.objetivo_id !== op.id); D.investimentos.forEach(v => { if (v.objetivo_id === op.id) v.objetivo_id = null; }); }
     if (op.t === 'recorrentes') D.lancamentos.forEach(v => { if (v.recorrente_id === op.id) v.recorrente_id = null; });
