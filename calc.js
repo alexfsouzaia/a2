@@ -217,8 +217,12 @@ function impostoLotes(inv, ls, hoje) {
   let t = 0; ls.forEach(l => { const g = l.valor - l.principal; if (g <= 0) return; const d = dias(l.data, hoje), iof = inv.ir === 'regressiva' && inv.calculo !== 'manual' && d < 30 ? g * (IOF[Math.max(0, d - 1)] || 0) / 100 : 0; t += iof + (g - iof) * aliqIR(inv.ir, d); }); return t;
 }
 // quanto cai na conta se resgatar este valor (sai primeiro o que foi aplicado antes)
-function liquidoResgate(inv, movs, P, hoje, valor) {
-  let q = valor; const ls = []; posicao(inv, movs, P, hoje).lotes.forEach(l => { const x = Math.min(q, l.valor); if (x > 0) { ls.push({ data: l.data, valor: x, principal: l.principal * x / l.valor }); q -= x; } });
+// de onde sai o resgate: da aplicação escolhida; sem escolha, primeiro do que está livre
+const doResgate = (lotes, id) => id ? lotes.filter(l => l.id === id) : [...lotes.filter(l => !l.taxa), ...lotes.filter(l => l.taxa)];
+// quanto a aplicação deve valer no vencimento, repetindo o último CDI
+const noVencimento = (l, P) => { const f = l.venc && l.venc > l.em ? fatorDiario(P, 12, l.taxa, l.em, l.venc) : 1; return r2(l.valor * (f || 1)); };
+function liquidoResgate(inv, movs, P, hoje, valor, lote) {
+  let q = valor; const ls = []; doResgate(posicao(inv, movs, P, hoje).lotes, lote).forEach(l => { const x = Math.min(q, l.valor); if (x > 0) { ls.push({ data: l.data, valor: x, principal: l.principal * x / l.valor }); q -= x; } });
   return r2(valor - impostoLotes(inv, ls, hoje));
 }
 function posicao(inv, movs, P, hoje) {
@@ -226,18 +230,25 @@ function posicao(inv, movs, P, hoje) {
   const evs = movs.filter(m => m.investimento_id === inv.id && m.data <= hoje).sort((a, b) => a.data.localeCompare(b.data) || ({ aporte: 0, resgate: 1, rendimento: 1, saldo: 2 })[a.tipo] - ({ aporte: 0, resgate: 1, rendimento: 1, saldo: 2 })[b.tipo]);
   let lotes = [], semIndice = false, recebido = 0, ultSaldo = null, resgatado = 0;
   const fim = d => inv.vencimento && d > inv.vencimento ? inv.vencimento : d;
-  const rende = ate => inv.calculo === 'caixinha' ? (rendeCaixinha(inv, P, lotes, ate) || (semIndice = true)) : lotes.forEach(l => { const a = fim(ate); if (a <= l.em) return; const f = fator(inv, P, l.data, l.em, a); if (f == null) semIndice = true; else l.valor *= f; l.em = a; });
+  // na caixinha, cada aplicação com vencimento rende o próprio % do CDI até a data; o resto segue a regra da caixinha
+  const cx = ate => {
+    lotes.filter(l => l.taxa).forEach(l => { const a = l.venc && ate > l.venc ? l.venc : ate; if (a <= l.em) return; const f = fatorDiario(P, 12, l.taxa, l.em, a); if (f == null) semIndice = true; else l.valor *= f; l.em = a; });
+    if (!rendeCaixinha(inv, P, lotes.filter(l => !l.taxa), ate)) semIndice = true;
+  };
+  const rende = ate => inv.calculo === 'caixinha' ? cx(ate) : lotes.forEach(l => { const a = fim(ate); if (a <= l.em) return; const f = fator(inv, P, l.data, l.em, a); if (f == null) semIndice = true; else l.valor *= f; l.em = a; });
   evs.forEach(m => {
     rende(m.data); const v = N(m.valor), tot = lotes.reduce((s, l) => s + l.valor, 0);
-    if (m.tipo === 'aporte') lotes.push({ data: m.data, em: m.data, principal: v, valor: v });
-    else if (m.tipo === 'resgate') { resgatado += N(m.liquido ?? m.valor); let q = v; for (const l of lotes) { const x = Math.min(q, l.valor); if (x > 0) { l.principal *= 1 - x / l.valor; l.valor -= x; q -= x; } } lotes = lotes.filter(l => l.valor > 0.005); }
-    else if (m.tipo === 'saldo') { ultSaldo = m.data; if (tot > 0) lotes.forEach(l => l.valor *= v / tot); else if (v > 0) lotes.push({ data: m.data, em: m.data, principal: v, valor: v }); }
+    if (m.tipo === 'aporte') lotes.push({ id: m.id, data: m.data, em: m.data, principal: v, valor: v, taxa: m.taxa ? N(m.taxa) : null, venc: m.vencimento || null, titulo: m.titulo || null });
+    else if (m.tipo === 'resgate') { resgatado += N(m.liquido ?? m.valor); let q = v; for (const l of doResgate(lotes, m.lote_id)) { const x = Math.min(q, l.valor); if (x > 0) { l.principal *= 1 - x / l.valor; l.valor -= x; q -= x; } } lotes = lotes.filter(l => l.valor > 0.005); }
+    else if (m.tipo === 'saldo') { ultSaldo = m.data; const um = m.lote_id && lotes.find(l => l.id === m.lote_id); if (um) um.valor = v; else if (tot > 0) lotes.forEach(l => l.valor *= v / tot); else if (v > 0) lotes.push({ data: m.data, em: m.data, principal: v, valor: v }); }
     else if (m.tipo === 'rendimento') recebido += N(m.liquido ?? m.valor);
   });
   rende(hoje);
   let bruto = 0, aplicado = 0; lotes.forEach(l => { bruto += l.valor; aplicado += l.principal; });
   const imposto = impostoLotes(inv, lotes, hoje);
-  return { lotes, bruto: r2(bruto), aplicado: r2(aplicado), ganho: r2(bruto - aplicado), imposto: r2(imposto), liquido: r2(bruto - imposto), recebido: r2(recebido), resgatado: r2(resgatado), semIndice, ultSaldo, venceu: !!inv.vencimento && inv.vencimento <= hoje && bruto > 0 };
+  const livre = lotes.filter(l => !l.taxa), solto = lotes.filter(l => !l.taxa || (l.venc && l.venc <= hoje));
+  lotes.forEach(l => { l.imposto = r2(impostoLotes(inv, [l], hoje)); l.venceu = !!(l.taxa && l.venc && l.venc <= hoje); });
+  return { livre: r2(livre.reduce((s, l) => s + l.valor, 0)), disponivel: r2(solto.reduce((s, l) => s + l.valor - l.imposto, 0)), lotes, bruto: r2(bruto), aplicado: r2(aplicado), ganho: r2(bruto - aplicado), imposto: r2(imposto), liquido: r2(bruto - imposto), recebido: r2(recebido), resgatado: r2(resgatado), semIndice, ultSaldo, venceu: !!inv.vencimento && inv.vencimento <= hoje && bruto > 0 };
 }
-raiz.Calc = { N, r2, somaDias, dias, somaMes, difMes, diaNoMes, maisMeses, faturaDe, vencFatura, fechaFatura, parcelar, idFixo, mesDe, recorrenteNoMes, doMes, sinalDesp, totais, fatura, usadoCartao, saldoConta, taxaMes, tabela, resumoFin, parcelaVirtual, mediaRec, liquidoResgate, regraIR, aliqIR, prepIndices, posicao, uteis };
+raiz.Calc = { N, r2, somaDias, dias, somaMes, difMes, diaNoMes, maisMeses, faturaDe, vencFatura, fechaFatura, parcelar, idFixo, mesDe, recorrenteNoMes, doMes, sinalDesp, totais, fatura, usadoCartao, saldoConta, taxaMes, tabela, resumoFin, parcelaVirtual, mediaRec, liquidoResgate, noVencimento, regraIR, aliqIR, prepIndices, posicao, uteis };
 })(typeof window !== 'undefined' ? window : globalThis);

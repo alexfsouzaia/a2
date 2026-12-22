@@ -1,5 +1,5 @@
 /* A² — guarda as telas no aparelho para abrir sem internet. Os dados ficam em dados.js. */
-const VERSAO = 'a2-2026-12-22-v2';
+const VERSAO = 'a2-2026-12-22-v3';
 const ARQUIVOS = ['./', './index.html', './app.js', './calc.js', './dados.js', './config.js', './supabase.js', './fonte.woff2', './icone.png', './marca.png', './favicon.png', './icon-192.png', './apple-touch-icon.png', './manifest.webmanifest'];
 const guardar = () => caches.open(VERSAO).then(c => Promise.all(ARQUIVOS.map(u => c.match(u).then(m => m || c.add(new Request(u, { cache: 'no-cache' })).catch(() => null)))));
 self.addEventListener('install', e => { e.waitUntil(guardar().then(() => self.skipWaiting())); });
