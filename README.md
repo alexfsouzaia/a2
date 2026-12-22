@@ -1,1 +1,21 @@
-# a2
+# A²
+
+Finanças da nossa casa: contas, cartões, contas fixas, parcelas, financiamentos, investimentos, metas e objetivos.
+
+Created by A.F. de Souza.
+
+## Ambientes
+
+| Ambiente | Endereço | Arquivos |
+|---|---|---|
+| **Produção** | https://alexfsouzaia.github.io/a2/ | raiz do repositório |
+| **Homologação** | https://alexfsouzaia.github.io/a2/previa/ | pasta `previa/` |
+
+Toda mudança vai primeiro para a Homologação e só depois de aprovada é copiada para a Produção.
+Os dois ambientes usam **os mesmos dados e o mesmo login**: o que for lançado na Homologação vale de verdade.
+
+## Onde as coisas ficam
+
+- `index.html` (telas e estilos), `app.js` (funcionamento), `calc.js` (cálculos), `dados.js` (cópia no aparelho, fila sem internet e atualização ao vivo), `sw.js` (abre sem internet; só na Produção)
+- Banco: projeto Supabase `oralis`, em tabelas próprias com prefixo `a2_`. O login é comum aos dois apps, o acesso é separado. Estrutura em `supabase/`.
+- Nenhum dado financeiro fica neste repositório.
