@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 const TABS = ['contas', 'cartoes', 'categorias', 'recorrentes', 'objetivos', 'obj_mov', 'financiamentos', 'lancamentos', 'faturas_pag', 'investimentos', 'inv_mov'];
-const D = { TABS, membros: [], indices: null, cot: {}, cotEm: 0, on: navigator.onLine, pend: 0, ultima: null, erroSync: null };
+const D = { TABS, membros: [], indices: null, cot: {}, cotEm: 0, vivo: false, on: navigator.onLine, pend: 0, ultima: null, erroSync: null };
 TABS.forEach(t => D[t] = []);
 let db, uid, bd, aviso = () => {}, falha = () => {}, canal, enviando = false, puxando = null;
 
@@ -108,12 +108,39 @@ async function indices(url) {
 
 /* ---------- preço público das criptomoedas ---------- */
 async function cotacoes() {
-  if (!D.investimentos.some(i => i.calculo === 'cripto') || Date.now() - D.cotEm < 3e5 || !navigator.onLine) return; D.cotEm = Date.now();
+  if (!D.investimentos.some(i => i.calculo === 'cripto') || Date.now() - D.cotEm < 3e5 || D.vivo || !navigator.onLine) return; D.cotEm = Date.now();
   try {
     await db.functions.invoke('a2-cotacoes').catch(() => {});
     const { data, error } = await db.from('a2_cotacoes').select('*'); if (error) throw error;
-    if (data.length) { D.cot = Object.fromEntries(data.map(c => [c.moeda, c])); await kvSet('cot', D.cot); aviso('dados'); }
+    if (data.length && !D.vivo) { D.cot = Object.fromEntries(data.map(c => [c.moeda, c])); await kvSet('cot', D.cot); aviso('dados'); }
   } catch (e) { D.cotEm = 0; console.warn('cotações', e); }
+}
+
+/* ---------- cotação ao vivo ----------
+   Preço público da Binance (moeda em dólar x dólar em reais), direto no navegador. Só vão os códigos das moedas; nenhuma conta é ligada.
+   Se a conexão cair, volta para a cotação guardada (a2-cotacoes) e tenta de novo. */
+let ws, px = {}, tent = 0, tRe, tPinta, tVigia, ultMsg = 0, cotSalva = 0, assinadas = '';
+const moedasDe = () => [...new Set(D.investimentos.filter(i => i.calculo === 'cripto' && i.ativo && /^[A-Z0-9]{2,8}$/.test(i.moeda || '')).map(i => i.moeda))].sort();
+function monta() {
+  const u = px.USDTBRL; if (!u) return; const em = new Date().toISOString(), novo = { ...D.cot };
+  moedasDe().forEach(m => { const p = px[m + 'USDT']; if (p) novo[m] = { moeda: m, brl: p.c * u.c, var24: p.o && u.o ? (p.c * u.c / (p.o * u.o) - 1) * 100 : null, fonte: 'Binance', em }; });
+  D.cot = novo; D.vivo = true; if (Date.now() - cotSalva > 3e4) { cotSalva = Date.now(); bd && kvSet('cot', D.cot).catch(() => {}); } aviso('vivo');
+}
+async function semente(ms) {
+  const r = await fetch('https://data-api.binance.vision/api/v3/ticker/24hr?type=MINI&symbols=' + encodeURIComponent(JSON.stringify([...ms.map(m => m + 'USDT'), 'USDTBRL']))); if (!r.ok) throw new Error('Binance ' + r.status);
+  (await r.json()).forEach(x => { if (+x.lastPrice > 0) px[x.symbol] = { c: +x.lastPrice, o: +x.openPrice }; });
+}
+function pararVivo() { clearTimeout(tRe); tRe = null; clearInterval(tVigia); clearTimeout(tPinta); tPinta = null; const w = ws; ws = null; assinadas = ''; if (w) { w.onclose = w.onmessage = w.onerror = null; try { w.close(); } catch (e) { } } }
+function caiu() { pararVivo(); if (D.vivo) { D.vivo = false; aviso('vivo'); } tRe = setTimeout(() => { tRe = null; aoVivo(); }, Math.min(6e4, 3000 * 2 ** tent++)); cotacoes(); }
+async function aoVivo() {
+  const ms = moedasDe(); if (!ms.length || document.hidden || !navigator.onLine) return pararVivo();
+  if (tRe || (ws && assinadas === ms.join())) return; pararVivo(); // tRe: já há nova tentativa marcada
+  assinadas = ms.join();
+  const w = ws = new WebSocket('wss://data-stream.binance.vision/stream?streams=' + [...ms.map(m => m.toLowerCase() + 'usdt@miniTicker'), 'usdtbrl@miniTicker'].join('/'));
+  w.onmessage = e => { ultMsg = Date.now(); tent = 0; const d = JSON.parse(e.data).data; if (!d || !(+d.c > 0)) return; px[d.s] = { c: +d.c, o: +d.o }; if (!tPinta) tPinta = setTimeout(() => { tPinta = null; monta(); }, 900); };
+  w.onclose = w.onerror = () => { if (ws === w) caiu(); };
+  ultMsg = Date.now(); let n = 0; tVigia = setInterval(() => { if (Date.now() - ultMsg > 3e4) return caiu(); if (++n % 30 === 0) semente(ms).catch(() => {}); }, 1e4);
+  try { await semente(ms); if (ws === w) monta(); } catch (e) { console.warn('cotação inicial', e); }
 }
 
 async function abrir(cliente, id, cb) {
@@ -126,11 +153,11 @@ async function abrir(cliente, id, cb) {
 const sincronizar = async () => { await enviar(); return puxar(); };
 let ligado; function ligar() {
   if (ligado) return; ligado = true; ouvir();
-  addEventListener('online', () => { D.on = true; sincronizar(); }); addEventListener('offline', () => { D.on = false; aviso('sync'); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) guardarJa(); else if (Date.now() - (D.ultima || 0) > 6e4) sincronizar(); });
+  addEventListener('online', () => { D.on = true; sincronizar(); tent = 0; pararVivo(); aoVivo(); }); addEventListener('offline', () => { D.on = false; pararVivo(); D.vivo = false; aviso('sync'); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { guardarJa(); pararVivo(); } else { tent = 0; pararVivo(); aoVivo(); } if (!document.hidden && Date.now() - (D.ultima || 0) > 6e4) sincronizar(); });
   setInterval(() => { if (navigator.onLine && (D.pend || !D.on)) sincronizar(); }, 2e4);
 }
 // sair: apaga a cópia dos dados deste aparelho
 async function limpar() { clearTimeout(tg); const n = 'a2-' + uid; bd && bd.close(); bd = null; await new Promise(r => { const q = indexedDB.deleteDatabase(n); q.onsuccess = q.onerror = q.onblocked = r; }); }
-window.Dados = { D, abrir, gravar, enviar, puxar, sincronizar, ligar, indices, cotacoes, limpar };
+window.Dados = { D, abrir, gravar, enviar, puxar, sincronizar, ligar, indices, cotacoes, aoVivo, limpar };
 })();
