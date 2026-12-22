@@ -1,6 +1,6 @@
 /* A² — finanças da nossa casa. Telas. Created by A.F. de Souza. */
 'use strict';
-const VERSAO_APP = '22/12/2026 v3.5';
+const VERSAO_APP = '22/12/2026 v3.6';
 const { D, gravar } = Dados, K = Calc, N = K.N;
 let db, eu = null;
 const INICIO = '2027-01'; // os lançamentos do casal começam em janeiro de 2027
@@ -57,7 +57,7 @@ const opDia = [['', 'Dia fixo'], ...Array.from({ length: 10 }, (_, i) => [String
 /* ---------- pessoas ---------- */
 const gente = () => D.membros.filter(m => m.dono || m.liberado), pes = id => D.membros.find(m => m.id === id);
 const qNome = id => id ? (pes(id)?.nome || 'Pessoa').split(' ')[0] : 'Casal';
-const qm = id => { const p = pes(id); return `<span class="qm" title="${esc(qNome(id))}" style="background:${p ? esc(p.cor) : 'linear-gradient(135deg,#9fc0ff,#35d0ff)'}">${id ? esc(qNome(id).slice(0, 2)) : 'A²'}</span>`; };
+const qm = id => { const p = pes(id); return `<span class="qm" title="${esc(qNome(id))}" style="--pc:${p ? esc(p.cor) : '#35d0ff'}">${id ? esc(qNome(id).slice(0, 2)) : 'A²'}</span>`; };
 const opQuem = () => [['', 'Casal (nós dois)'], ...gente().map(m => [m.id, m.nome])];
 const opContas = vazio => [['', vazio || 'Não informar'], ...ord(D.contas.filter(c => c.ativo)).map(c => [c.id, c.nome])];
 const opCats = (t, atual) => [['', 'Sem categoria'], ...ord(D.categorias.filter(c => c.tipo === t && (c.ativo || c.id === atual))).map(c => [c.id, c.nome])];
@@ -289,11 +289,11 @@ function movDias(d, ym) {
 const resDia = o => [o.ent && 'entra ' + R(o.ent), o.sai && 'sai ' + R(o.sai), o.car && 'compras no cartão ' + R(o.car)].filter(Boolean).join(', ');
 function calendario(d, ym) {
   const m = movDias(d, ym), n = +K.diaNoMes(ym, 31).slice(8), v = new Date(ym + '-01T12:00').getDay(), h = hoje();
-  return `<div class="cld"><div class="cs" aria-hidden="true">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(x => `<span>${x}</span>`).join('')}</div><div class="cg">${'<span></span>'.repeat(v)}${Array.from({ length: n }, (_, k) => { const dt = ym + '-' + String(k + 1).padStart(2, '0'), o = m[dt], t = o && (resDia(o) || 'há movimentações'); return o ? `<button data-dia="${dt}" class="${dt === h ? 'hj' : ''}" data-dica="${esc(dC(dt) + ': ' + t)}" aria-label="${esc('Dia ' + (k + 1) + ': ' + t)}">${k + 1}<i>${o.ent ? '<u class="e"></u>' : ''}${o.sai ? '<u class="s"></u>' : ''}${o.car ? '<u class="c"></u>' : ''}</i></button>` : `<span class="${dt === h ? 'hj' : ''}">${k + 1}</span>`; }).join('')}</div><div class="cl"><span><u class="e"></u>Entra</span><span><u class="s"></u>Sai</span><span><u class="c"></u>Compra no cartão</span></div></div>`;
+  return `<div class="cld"><div class="cldS" aria-hidden="true">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(x => `<span>${x}</span>`).join('')}</div><div class="cldG">${'<span></span>'.repeat(v)}${Array.from({ length: n }, (_, k) => { const dt = ym + '-' + String(k + 1).padStart(2, '0'), o = m[dt], t = o && (resDia(o) || 'há movimentações'); return o ? `<button data-dia="${dt}" class="${dt === h ? 'hj' : ''}" data-dica="${esc(dC(dt) + ': ' + t)}" aria-label="${esc('Dia ' + (k + 1) + ': ' + t)}">${k + 1}<i>${o.ent ? '<u class="e"></u>' : ''}${o.sai ? '<u class="s"></u>' : ''}${o.car ? '<u class="c"></u>' : ''}</i></button>` : `<span class="${dt === h ? 'hj' : ''}">${k + 1}</span>`; }).join('')}</div><div class="cldL"><span><u class="e"></u>Entra</span><span><u class="s"></u>Sai</span><span><u class="c"></u>Compra no cartão</span></div></div>`;
 }
 function verDia(dt) {
   const o = movDias(dd(), dt.slice(0, 7))[dt]; if (!o) return; const x = (n, v, c) => v ? `<div><small>${n}</small><b class="${c}">${R(v)}</b></div>` : '';
-  janela(`${dBR(dt)}, ${SEM[new Date(dt + 'T12:00').getDay()]}`, `<div class="dl">${x('Entra', o.ent, 'in')}${x('Sai', o.sai, '')}${x('Compras no cartão', o.car, '')}</div><div class="card">${o.fats.map(f => `<div class="it"><span class="mu ic">${I('cartoes')}</span><button type="button" class="tx" data-fd="${f.c.id}|${f.ym}"><b>Fatura ${esc(f.c.nome)}</b><span>vence neste dia</span></button><div class="v">−${R(f.total)}${f.quitada ? '<small class="in">paga</small>' : ''}</div></div>`).join('')}${o.ls.map(l => itemLanc(l)).join('')}</div>`, [{ t: 'Fechar', c: 'pri', f: fechar }]);
+  janela(`${dBR(dt)}, ${SEM[new Date(dt + 'T12:00').getDay()]}`, `<div class="dl">${x('Entra', o.ent, 'in')}${x('Sai', o.sai, '')}${x('Compras no cartão', o.car, '')}</div><div class="card">${o.fats.map(f => `<div class="it"><span class="mu icf">${I('cartoes')}</span><button type="button" class="tx" data-fd="${f.c.id}|${f.ym}"><b>Fatura ${esc(f.c.nome)}</b><span>vence neste dia</span></button><div class="v">−${R(f.total)}${f.quitada ? '<small class="in">paga</small>' : ''}</div></div>`).join('')}${o.ls.map(l => itemLanc(l)).join('')}</div>`, [{ t: 'Fechar', c: 'pri', f: fechar }]);
   ligarItens(); $$('[data-fd]').forEach(b => b.onclick = () => { [S.cartao, S.fat] = b.dataset.fd.split('|'); S.v = 'cartoes'; fechar(); scrollTo(0, 0); tela(); });
 }
 function tInicio() {
