@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 const TABS = ['contas', 'cartoes', 'categorias', 'recorrentes', 'objetivos', 'obj_mov', 'financiamentos', 'lancamentos', 'faturas_pag', 'investimentos', 'inv_mov'];
-const D = { TABS, membros: [], indices: null, on: navigator.onLine, pend: 0, ultima: null, erroSync: null };
+const D = { TABS, membros: [], indices: null, cot: {}, cotEm: 0, on: navigator.onLine, pend: 0, ultima: null, erroSync: null };
 TABS.forEach(t => D[t] = []);
 let db, uid, bd, aviso = () => {}, falha = () => {}, canal, enviando = false, puxando = null;
 
@@ -94,7 +94,7 @@ const aplicarDe = (t, id) => { if (t === 'membros') D.membros = D.membros.filter
 
 /* ---------- índices do Banco Central ---------- */
 async function indices(url) {
-  const auto = D.investimentos.filter(i => i.calculo !== 'manual').map(i => i.id); if (!auto.length) return;
+  const auto = D.investimentos.filter(i => !['manual', 'cripto'].includes(i.calculo)).map(i => i.id); if (!auto.length) return;
   const de = D.inv_mov.filter(m => auto.includes(m.investimento_id)).map(m => m.data).sort()[0]; if (!de) return;
   const c = await kvGet('indices'), hoje = new Date().toISOString().slice(0, 10), ini = de.slice(0, 7) + '-01';
   if (c && c.em === hoje && c.de <= ini) return;
@@ -105,11 +105,21 @@ async function indices(url) {
   } catch (e) { console.warn('índices', e); }
 }
 
+/* ---------- preço público das criptomoedas ---------- */
+async function cotacoes() {
+  if (!D.investimentos.some(i => i.calculo === 'cripto') || Date.now() - D.cotEm < 3e5 || !navigator.onLine) return; D.cotEm = Date.now();
+  try {
+    await db.functions.invoke('a2-cotacoes').catch(() => {});
+    const { data, error } = await db.from('a2_cotacoes').select('*'); if (error) throw error;
+    if (data.length) { D.cot = Object.fromEntries(data.map(c => [c.moeda, c])); await kvSet('cot', D.cot); aviso('dados'); }
+  } catch (e) { D.cotEm = 0; console.warn('cotações', e); }
+}
+
 async function abrir(cliente, id, cb) {
   db = cliente; uid = id; aviso = cb.aviso; falha = cb.falha; bd = await abrirBD(id);
   navigator.storage?.persist?.().catch(() => {});
   const g = await kvGet('dados'); if (g) { TABS.forEach(t => D[t] = g[t] || []); D.membros = g.membros || []; D.ultima = g.ultima; }
-  const ix = await kvGet('indices'); if (ix) D.indices = ix.dados;
+  const ix = await kvGet('indices'); if (ix) D.indices = ix.dados; const ct = await kvGet('cot'); if (ct) D.cot = ct;
   const f = await filaLer(); f.forEach(aplicar); D.pend = f.length; return !!g;
 }
 const sincronizar = async () => { await enviar(); return puxar(); };
@@ -121,5 +131,5 @@ let ligado; function ligar() {
 }
 // sair: apaga a cópia dos dados deste aparelho
 async function limpar() { clearTimeout(tg); const n = 'a2-' + uid; bd && bd.close(); bd = null; await new Promise(r => { const q = indexedDB.deleteDatabase(n); q.onsuccess = q.onerror = q.onblocked = r; }); }
-window.Dados = { D, abrir, gravar, enviar, puxar, sincronizar, ligar, indices, limpar };
+window.Dados = { D, abrir, gravar, enviar, puxar, sincronizar, ligar, indices, cotacoes, limpar };
 })();
