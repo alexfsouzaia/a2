@@ -119,6 +119,17 @@ async function cotacoes() {
 /* ---------- cotação ao vivo ----------
    Preço público da Binance (moeda em dólar x dólar em reais), direto no navegador. Só vão os códigos das moedas; nenhuma conta é ligada.
    Se a conexão cair, volta para a cotação guardada (a2-cotacoes) e tenta de novo. */
+// fechamento de cada dia (até 1 ano), em reais; fica guardado no aparelho até o dia virar
+const HIST = {};
+async function historico(m) {
+  const dia = new Date().toISOString().slice(0, 10); if (HIST[m]?.dia === dia) return HIST[m].l;
+  const g = await kvGet('hist_' + m).catch(() => null); if (g?.dia === dia) { HIST[m] = g; return g.l; }
+  try {
+    const vela = async s => { const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${s}&interval=1d&limit=366`); if (!r.ok) throw new Error('Binance ' + r.status); return (await r.json()).map(k => [new Date(k[0]).toISOString().slice(0, 10), +k[4]]).filter(k => k[1] > 0); };
+    const [c, u] = await Promise.all([vela(m + 'USDT'), vela('USDTBRL')]), dol = new Map(u), l = c.filter(k => dol.has(k[0])).map(([d, v]) => [d, v * dol.get(d)]); if (l.length < 2) throw new Error('sem histórico');
+    HIST[m] = { dia, l }; await kvSet('hist_' + m, HIST[m]).catch(() => {}); return l;
+  } catch (e) { console.warn('histórico', e); if (g) return g.l; throw e; }
+}
 let ws, px = {}, tent = 0, tRe, tPinta, tVigia, ultMsg = 0, cotSalva = 0, assinadas = '';
 const moedasDe = () => [...new Set(D.investimentos.filter(i => i.calculo === 'cripto' && i.ativo && /^[A-Z0-9]{2,8}$/.test(i.moeda || '')).map(i => i.moeda))].sort();
 function monta() {
@@ -159,5 +170,5 @@ let ligado; function ligar() {
 }
 // sair: apaga a cópia dos dados deste aparelho
 async function limpar() { clearTimeout(tg); const n = 'a2-' + uid; bd && bd.close(); bd = null; await new Promise(r => { const q = indexedDB.deleteDatabase(n); q.onsuccess = q.onerror = q.onblocked = r; }); }
-window.Dados = { D, abrir, gravar, enviar, puxar, sincronizar, ligar, indices, cotacoes, aoVivo, limpar };
+window.Dados = { D, abrir, gravar, enviar, puxar, sincronizar, ligar, indices, cotacoes, aoVivo, historico, limpar };
 })();
