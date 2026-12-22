@@ -31,6 +31,13 @@ function idFixo(txt) {
   const x = h(1) + h(7); return `${x.slice(0, 8)}-${x.slice(8, 12)}-8${x.slice(13, 16)}-a${x.slice(17, 20)}-${x.slice(20, 32)}`;
 }
 
+/* ---------- dia útil do mês: sábado conta, domingo e feriado nacional não ---------- */
+function pascoa(y) { const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, g = Math.floor((8 * b + 13) / 25), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), j = c % 4, l = (32 + 2 * e + 2 * i - h - j) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), z = h + l - 7 * m + 114; return y + '-' + p2(Math.floor(z / 31)) + '-' + p2(z % 31 + 1); }
+const FERIADOS = ['01-01', '04-21', '05-01', '09-07', '10-12', '11-02', '11-15', '11-20', '12-25'];
+const feriado = iso => FERIADOS.includes(iso.slice(5)) || iso === somaDias(pascoa(+iso.slice(0, 4)), -2);
+function diaUtil(ym, n) { let d = ym + '-01'; for (;; d = somaDias(d, 1)) if (utc(d).getUTCDay() && !feriado(d) && !--n) return d; }
+const dataRec = (r, ref) => r.dia_util ? diaUtil(ref, r.dia_util) : diaNoMes(ref, r.dia);
+
 /* ---------- lançamentos do mês, com os previstos ---------- */
 const mesDe = l => l.cartao_id ? l.fatura : l.data.slice(0, 7);
 // previsão das contas que variam: média dos últimos 3 meses lançados
@@ -41,16 +48,18 @@ function mediaRec(r, ref, lancs) {
 function recorrenteNoMes(r, ref, cartoes, lancs) {
   if ((r.cada_meses || 1) > 1 && difMes(r.inicio, ref) % r.cada_meses) return null;
   if (ref < r.inicio || (r.fim && ref > r.fim) || (r.pulados || []).includes(ref)) return null;
-  const data = diaNoMes(ref, r.dia), c = r.cartao_id && cartoes[r.cartao_id];
+  const data = dataRec(r, ref), c = r.cartao_id && cartoes[r.cartao_id];
   return { id: idFixo('rec:' + r.id + ':' + ref), virtual: 'rec', estimado: !!r.estimar, tipo: r.tipo, descricao: r.descricao, valor: r.estimar ? mediaRec(r, ref, lancs) : N(r.valor), data, pago: false, pago_em: null, conta_id: r.conta_id, conta_destino: null, cartao_id: r.cartao_id || null, fatura: c ? faturaDe(c, data) : null, categoria_id: r.categoria_id, quem: r.quem, forma: r.forma, recorrente_id: r.id, mes_ref: ref, obs: r.obs };
 }
-// d = {lancamentos, recorrentes, financiamentos, cartoesPor}
+// d = {lancamentos, recorrentes, financiamentos, cartoesPor, corte, fora}
+// corte: assinatura do cartão só aparece se a data dela for até esse dia (a previsão de saldo não usa corte)
+// fora: contas que não entram nas somas da casa (vale-alimentação)
 function doMes(d, ym) {
-  const out = d.lancamentos.filter(l => mesDe(l) === ym && l.tipo !== 'ajuste');
+  const fora = l => !!(d.fora && l.conta_id && d.fora.has(l.conta_id)), out = d.lancamentos.filter(l => mesDe(l) === ym && l.tipo !== 'ajuste' && !fora(l));
   const tem = new Set(d.lancamentos.filter(l => l.recorrente_id).map(l => l.recorrente_id + l.mes_ref));
   d.recorrentes.forEach(r => (r.cartao_id ? [-2, -1, 0] : [0]).forEach(k => {
     const ref = somaMes(ym, k); if (tem.has(r.id + ref)) return;
-    const v = recorrenteNoMes(r, ref, d.cartoesPor, d.lancamentos); if (v && mesDe(v) === ym) out.push(v);
+    const v = recorrenteNoMes(r, ref, d.cartoesPor, d.lancamentos); if (v && mesDe(v) === ym && !fora(v) && !(d.corte && v.cartao_id && v.data > d.corte)) out.push(v);
   }));
   d.financiamentos.filter(f => f.ativo).forEach(f => {
     const k = difMes(f.primeira.slice(0, 7), ym); if (k < 0) return;
@@ -250,5 +259,5 @@ function posicao(inv, movs, P, hoje) {
   lotes.forEach(l => { l.imposto = r2(impostoLotes(inv, [l], hoje)); l.venceu = !!(l.taxa && l.venc && l.venc <= hoje); });
   return { livre: r2(livre.reduce((s, l) => s + l.valor, 0)), disponivel: r2(solto.reduce((s, l) => s + l.valor - l.imposto, 0)), lotes, bruto: r2(bruto), aplicado: r2(aplicado), ganho: r2(bruto - aplicado), imposto: r2(imposto), liquido: r2(bruto - imposto), recebido: r2(recebido), resgatado: r2(resgatado), semIndice, ultSaldo, venceu: !!inv.vencimento && inv.vencimento <= hoje && bruto > 0 };
 }
-raiz.Calc = { N, r2, somaDias, dias, somaMes, difMes, diaNoMes, maisMeses, faturaDe, vencFatura, fechaFatura, parcelar, idFixo, mesDe, recorrenteNoMes, doMes, sinalDesp, totais, fatura, usadoCartao, saldoConta, taxaMes, tabela, resumoFin, parcelaVirtual, mediaRec, liquidoResgate, noVencimento, regraIR, aliqIR, prepIndices, posicao, uteis };
+raiz.Calc = { N, r2, somaDias, dias, somaMes, difMes, diaNoMes, maisMeses, faturaDe, vencFatura, fechaFatura, parcelar, idFixo, mesDe, recorrenteNoMes, doMes, sinalDesp, totais, fatura, usadoCartao, saldoConta, taxaMes, tabela, resumoFin, parcelaVirtual, mediaRec, liquidoResgate, noVencimento, regraIR, aliqIR, prepIndices, posicao, uteis, diaUtil, dataRec };
 })(typeof window !== 'undefined' ? window : globalThis);
