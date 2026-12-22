@@ -1,6 +1,6 @@
 /* A² — finanças da nossa casa. Telas. Created by A.F. de Souza. */
 'use strict';
-const VERSAO_APP = '22/12/2026 v3.3';
+const VERSAO_APP = '22/12/2026 v3.4';
 const { D, gravar } = Dados, K = Calc, N = K.N;
 let db, eu = null;
 const INICIO = '2027-01'; // os lançamentos do casal começam em janeiro de 2027
@@ -140,11 +140,12 @@ function novoLanc(tipo, pre = {}) {
   if (car) cs.push({ k: 'ajf', r: 'Fatura', t: 'sel', op: [['0', 'Automática'], ['1', 'Uma depois'], ['-1', 'Uma antes']], v: '0', h: ' ' });
   if (!car && !tra) cs.push({ k: 'conta_id', r: rec ? 'Entra em' : 'Conta', t: 'sel', op: opContas(), v: minhaConta() }, { k: 'forma', r: 'Tipo de transação', t: 'sel', op: opForma(), v: '' },
     { k: 'pago', r: rec ? 'Já recebi' : 'Já foi pago', t: 'ck', v: 1, w: 1, se: f => !parc(f) || +f.ini === 1 || true });
+  if (rec && caixinhas().length) cs.push(campoCx('', f => !fixo(f)));
   cs.push({ k: 'obs', r: 'Observação', w: 1, t: 'area', pl: car ? 'Ex.: presente da minha mãe, garantia de 2 anos' : 'Opcional' });
   const seg = `<div class="seg">${[['despesa', 'Despesa'], ['receita', 'Receita'], ['cartao', 'Cartão'], ['transferencia', 'Transferência']].map(([k, n]) => `<button type="button" data-tp="${k}" class="${k === tipo ? 'on' : ''}">${n}</button>`).join('')}</div>`;
   const dicaFat = el => { if (!car) return; const c = por('cartoes', el.cartao_id.value), s = $('[data-c="ajf"] small'); if (c && el.data.value) { const f = K.somaMes(K.faturaDe(c, el.data.value), +el.ajf.value); s.textContent = `Entra na que vence em ${dBR(K.vencFatura(c, f))}.`; } };
   formulario('Novo lançamento', cs, async o => {
-    const base = { descricao: o.descricao || 'Transferência', quem: o.quem, obs: o.obs, categoria_id: o.categoria_id || null }, tp = car ? (o.estorno ? 'receita' : 'despesa') : tipo;
+    const base = { descricao: o.descricao || 'Transferência', quem: o.quem, obs: o.obs, categoria_id: o.categoria_id || null }, cx = rec && o.investimento_id ? { investimento_id: o.investimento_id } : {}, tp = car ? (o.estorno ? 'receita' : 'despesa') : tipo;
     if (tra && o.conta_id === o.conta_destino) throw new Error('Escolha duas contas diferentes.');
     if (o.conta_id) lem('conta', o.conta_id); if (car) lem('cartao', o.cartao_id);
     const c = car && por('cartoes', o.cartao_id), f0 = car && K.somaMes(K.faturaDe(c, o.data), +o.ajf);
@@ -157,20 +158,29 @@ function novoLanc(tipo, pre = {}) {
     if (o.rep === 'parc') {
       if (o.ini > o.n) throw new Error('A parcela inicial é maior que o número de parcelas.');
       const vs = o.modo === 'cada' ? Array(o.n).fill(o.valor) : K.parcelar(o.valor, o.n), g = uid(), ops = []; if (vs.some(v => v <= 0)) throw new Error('O valor é pequeno demais para esse número de parcelas.');
-      for (let k = o.ini; k <= o.n; k++) { const j = k - o.ini, pg = !car && j === 0 && o.pago; ops.push(ins('lancamentos', { id: uid(), ...base, tipo: tp, valor: vs[k - 1], data: car ? o.data : K.maisMeses(o.data, j), fatura: car ? K.somaMes(f0, j) : null, cartao_id: car ? o.cartao_id : null, conta_id: car ? null : o.conta_id, forma: o.forma || null, grupo: g, parcela: k, parcelas: o.n, pago: pg, pago_em: pg ? (o.data > h ? h : o.data) : null })); }
-      return G(ops, `${ops.length} parcelas lançadas.`);
+      for (let k = o.ini; k <= o.n; k++) { const j = k - o.ini, pg = !car && j === 0 && o.pago; ops.push(ins('lancamentos', { id: uid(), ...base, ...cx, tipo: tp, valor: vs[k - 1], data: car ? o.data : K.maisMeses(o.data, j), fatura: car ? K.somaMes(f0, j) : null, cartao_id: car ? o.cartao_id : null, conta_id: car ? null : o.conta_id, forma: o.forma || null, grupo: g, parcela: k, parcelas: o.n, pago: pg, pago_em: pg ? (o.data > h ? h : o.data) : null })); }
+      const np = ops.length; ops.slice().forEach(x => ops.push(...guardarCx(x.r, true))); return G(ops, `${np} parcelas lançadas.`);
     }
     const pg = tra || !!o.pago;
-    return G(ins('lancamentos', { id: uid(), ...base, tipo: tp, valor: o.valor, data: o.data, fatura: f0 || null, cartao_id: car ? o.cartao_id : null, conta_id: car ? null : o.conta_id, conta_destino: o.conta_destino || null, forma: o.forma || null, pago: pg, pago_em: pg ? (o.data > h && !tra ? h : o.data) : null }), 'Lançamento salvo.');
+    const nv = ins('lancamentos', { id: uid(), ...base, ...cx, tipo: tp, valor: o.valor, data: o.data, fatura: f0 || null, cartao_id: car ? o.cartao_id : null, conta_id: car ? null : o.conta_id, conta_destino: o.conta_destino || null, forma: o.forma || null, pago: pg, pago_em: pg ? (o.data > h && !tra ? h : o.data) : null }); return G([nv, ...guardarCx(nv.r, true)], 'Lançamento salvo.');
   }, { antes: seg, pronto: fm => { $$('[data-tp]').forEach(b => b.onclick = () => { const v = fm.elements.valor.value, ds = fm.elements.descricao.value; novoLanc(b.dataset.tp); const e = $('#modal form')?.elements; if (e?.valor) { e.valor.value = v; e.descricao.value = ds; } }); dicaFat(fm.elements); },
     muda: (n, el) => { if (n === 'pago') tocouPago = true; if (el.pago && !tocouPago) el.pago.checked = el.data.value <= hojeL() && !(el.rep?.value === 'fixo' && el.du?.value); if (n === 'descricao' && antigos[el.descricao.value] && !el.categoria_id?.value && el.categoria_id) el.categoria_id.value = antigos[el.descricao.value]; dicaFat(el); } });
 }
+/* ---------- receita com destino: ao ser recebida, vai para a caixinha escolhida ---------- */
+const caixinhas = atual => ord(D.investimentos.filter(i => i.calculo === 'caixinha' && (i.ativo || i.id === atual))), nomeCx = id => por('investimentos', id)?.nome || '';
+const campoCx = (v, se) => ({ k: 'investimento_id', r: 'Ao receber, guardar em', t: 'sel', op: [['', 'Fica na conta'], ...caixinhas(v).map(i => [i.id, 'Caixinha ' + i.nome])], v, se });
+const idCx = l => K.idFixo('cx:' + l.id), vaiCx = l => l.tipo === 'receita' && !l.cartao_id && !!l.investimento_id && !!nomeCx(l.investimento_id);
+// criar: guarda mesmo que o movimento ainda não exista; sem criar, só acompanha o que já foi guardado
+function guardarCx(l, criar) {
+  const id = idCx(l), tem = D.inv_mov.some(m => m.id === id); if (!l.pago || !vaiCx(l)) return tem ? [del('inv_mov', id)] : []; if (!tem && !criar) return [];
+  const r = { investimento_id: l.investimento_id, tipo: 'aporte', data: l.pago_em, valor: l.valor, conta_id: l.conta_id || null }; return [tem ? upd('inv_mov', id, r) : ins('inv_mov', { id, ...r, obs: 'Veio de: ' + l.descricao + (l.parcela ? ` ${l.parcela}/${l.parcelas}` : '') })];
+}
 function pagar(l) {
   if (l.cartao_id) return; const rec = l.tipo === 'receita';
-  if (l.pago) return confirma('Desfazer', `Marcar <b>${esc(l.descricao)}</b> como ${rec ? 'não recebido' : 'não pago'}?`, 'Desfazer', async () => { await G(upd('lancamentos', l.id, { pago: false, pago_em: null }), 'Voltou para pendente.'); fechar(); });
+  if (l.pago) return confirma('Desfazer', `Marcar <b>${esc(l.descricao)}</b> como ${rec ? 'não recebido' : 'não pago'}?${D.inv_mov.some(m => m.id === idCx(l)) ? ' O valor também sai da caixinha.' : ''}`, 'Desfazer', async () => { await G([upd('lancamentos', l.id, { pago: false, pago_em: null }), ...guardarCx({ ...l, pago: false })], 'Voltou para pendente.'); fechar(); });
   formulario(rec ? 'Recebimento' : 'Pagamento', [
-    { k: 'valor', r: rec ? 'Valor recebido' : 'Valor pago', t: 'val', v: l.valor, g: 1, w: 1, ob: 1 }, { k: 'pago_em', r: 'Data', t: 'data', v: hojeL(), ob: 1 },
-    { k: 'conta_id', r: rec ? 'Entrou em' : 'Saiu de', t: 'sel', op: opContas(), v: l.conta_id || minhaConta() }, { k: 'forma', r: 'Tipo de transação', t: 'sel', op: opForma(l.forma), v: l.forma }, { k: 'obs', r: 'Observação', v: l.obs, w: 1, t: 'area' }], o => G([...firmar(l), upd('lancamentos', l.id, { valor: o.valor, pago: true, pago_em: o.pago_em, conta_id: o.conta_id, forma: o.forma, obs: o.obs })], rec ? 'Recebimento registrado.' : 'Pagamento registrado.'), { antes: `<p><b>${esc(l.descricao)}</b> <span class="mu">vence em ${dBR(l.data)}</span></p>${l.estimado ? '<p class="nt">Valor previsto. Troque pelo valor da conta que chegou.</p>' : ''}`, ok: rec ? 'Recebi' : 'Paguei' });
+    { k: 'valor', r: rec ? 'Valor recebido' : 'Valor pago', t: 'val', v: l.valor, g: 1, w: 1, ob: 1 }, { k: 'pago_em', r: 'Data', t: 'data', v: l.data < INICIO + '-01' ? hoje() : hojeL(), ob: 1 },
+    { k: 'conta_id', r: rec ? 'Entrou em' : 'Saiu de', t: 'sel', op: opContas(), v: l.conta_id || minhaConta() }, { k: 'forma', r: 'Tipo de transação', t: 'sel', op: opForma(l.forma), v: l.forma }, { k: 'obs', r: 'Observação', v: l.obs, w: 1, t: 'area' }], o => G([...firmar(l), upd('lancamentos', l.id, { valor: o.valor, pago: true, pago_em: o.pago_em, conta_id: o.conta_id, forma: o.forma, obs: o.obs }), ...guardarCx({ ...l, ...o, pago: true }, true)], rec ? (vaiCx(l) ? `Recebido e guardado em ${nomeCx(l.investimento_id)}.` : 'Recebimento registrado.') : 'Pagamento registrado.'), { antes: `<p><b>${esc(l.descricao)}</b> <span class="mu">vence em ${dBR(l.data)}</span></p>${l.estimado ? '<p class="nt">Valor previsto. Troque pelo valor da conta que chegou.</p>' : ''}${vaiCx(l) ? `<p class="nt">Este valor vai direto para a caixinha ${esc(nomeCx(l.investimento_id))}.</p>` : ''}`, ok: rec ? 'Recebi' : 'Paguei' });
 }
 function editarLanc(l) {
   if (l.financiamento_id && !l.amort && l.virtual) return pagar(l);
@@ -182,14 +192,15 @@ function editarLanc(l) {
   else { cs.push({ k: 'conta_id', r: tra ? 'Sai de' : 'Conta', t: 'sel', op: opContas(), v: l.conta_id, ob: tra }); if (tra) cs.push({ k: 'conta_destino', r: 'Entra em', t: 'sel', op: opContas(), v: l.conta_destino, ob: 1 }); }
   if (!car && !aj) cs.push({ k: 'forma', r: 'Tipo de transação', t: 'sel', op: opForma(l.forma), v: l.forma });
   if (l.pago && !tra && !aj) cs.push({ k: 'pago_em', r: rec ? 'Recebido em' : 'Pago em', t: 'data', v: l.pago_em, ob: 1 });
+  if (rec && serie !== 'rec' && (caixinhas().length || l.investimento_id)) cs.push(campoCx(l.investimento_id));
   if (serie) cs.push({ k: 'alc', r: 'Aplicar em', t: 'sel', w: 1, op: serie === 'rec' ? [['um', 'Só neste mês'], ['px', 'Neste mês e nos próximos']] : [['um', 'Só nesta parcela'], ['px', 'Nesta e nas próximas ainda não pagas']], v: 'um' });
   cs.push({ k: 'obs', r: 'Observação', v: l.obs, w: 1, t: 'area' });
   formulario(l.parcela ? `Parcela ${l.parcela} de ${l.parcelas}` : 'Lançamento', cs, async o => {
     const { alc, ...m } = o; if (tra) { if (m.conta_id === m.conta_destino) throw new Error('Escolha duas contas diferentes.'); m.pago_em = m.data; } if (aj) m.pago_em = m.data;
     if (car && m.data !== l.data && m.fatura === l.fatura && !l.grupo) m.fatura = K.faturaDe(por('cartoes', l.cartao_id), m.data);
     if (alc === 'px' && serie === 'rec') return G(mudarSerie(l, m), 'Conta fixa atualizada.');
-    const ops = [...firmar(l), upd('lancamentos', l.id, m)];
-    if (alc === 'px') { const dm = car ? K.difMes(l.fatura, m.fatura) : 0; D.lancamentos.filter(x => x.grupo === l.grupo && x.parcela > l.parcela && !x.pago).forEach(x => ops.push(upd('lancamentos', x.id, { valor: m.valor, descricao: m.descricao, quem: m.quem, categoria_id: m.categoria_id ?? null, conta_id: car ? null : m.conta_id, ...(car ? {} : { forma: m.forma }), ...(car ? { data: m.data, fatura: K.somaMes(x.fatura, dm) } : { data: K.maisMeses(m.data, x.parcela - l.parcela) }) }))); }
+    const ops = [...firmar(l), upd('lancamentos', l.id, m), ...guardarCx({ ...l, ...m }, (m.investimento_id || null) !== (l.investimento_id || null))];
+    if (alc === 'px') { const dm = car ? K.difMes(l.fatura, m.fatura) : 0; D.lancamentos.filter(x => x.grupo === l.grupo && x.parcela > l.parcela && !x.pago).forEach(x => ops.push(upd('lancamentos', x.id, { valor: m.valor, descricao: m.descricao, quem: m.quem, categoria_id: m.categoria_id ?? null, conta_id: car ? null : m.conta_id, ...(car ? {} : { forma: m.forma }), ...('investimento_id' in m ? { investimento_id: m.investimento_id } : {}), ...(car ? { data: m.data, fatura: K.somaMes(x.fatura, dm) } : { data: K.maisMeses(m.data, x.parcela - l.parcela) }) }))); }
     return G(ops, 'Alteração salva.');
   }, { bts: [{ t: 'Excluir', c: 'bad l', f: () => excluirLanc(l, serie) }, ...(!car && !tra && !aj ? [{ t: l.pago ? 'Desfazer pagamento' : rec ? 'Recebi' : 'Paguei', f: () => pagar(l) }] : [])] });
 }
@@ -207,10 +218,10 @@ function encerrarSerie(r, ref) { // apaga deste mês em diante o que não foi pa
   const restam = ls.length - ops.length; ops.push(ref <= r.inicio && !restam ? del('recorrentes', r.id) : upd('recorrentes', r.id, { fim: K.somaMes(ref, -1) })); return ops;
 }
 function excluirLanc(l, serie) {
-  const um = async () => { const ops = l.virtual ? [] : [del('lancamentos', l.id)]; if (l.recorrente_id && l.mes_ref) { const r = por('recorrentes', l.recorrente_id); if (r) ops.push(upd('recorrentes', r.id, { pulados: [...new Set([...(r.pulados || []), l.mes_ref])] })); } await G(ops, 'Excluído.'); fechar(); };
+  const um = async () => { const ops = l.virtual ? [] : [...guardarCx({ ...l, pago: false }), del('lancamentos', l.id)]; if (l.recorrente_id && l.mes_ref) { const r = por('recorrentes', l.recorrente_id); if (r) ops.push(upd('recorrentes', r.id, { pulados: [...new Set([...(r.pulados || []), l.mes_ref])] })); } await G(ops, 'Excluído.'); fechar(); };
   const bts = [{ t: 'Cancelar', c: 'gh', f: fechar }];
   if (serie === 'rec') bts.push({ t: 'Este mês e os próximos', f: async () => { await G(encerrarSerie(por('recorrentes', l.recorrente_id), l.mes_ref), 'Conta fixa encerrada.'); fechar(); } });
-  if (serie === 'parc') bts.push({ t: 'Esta e as próximas não pagas', f: async () => { await G(D.lancamentos.filter(x => x.grupo === l.grupo && (x.id === l.id || (x.parcela > l.parcela && !x.pago))).map(x => del('lancamentos', x.id)), 'Parcelas excluídas.'); fechar(); } });
+  if (serie === 'parc') bts.push({ t: 'Esta e as próximas não pagas', f: async () => { await G([...guardarCx({ ...l, pago: false }), ...D.lancamentos.filter(x => x.grupo === l.grupo && (x.id === l.id || (x.parcela > l.parcela && !x.pago))).map(x => del('lancamentos', x.id))], 'Parcelas excluídas.'); fechar(); } });
   bts.push({ t: serie === 'rec' ? 'Só este mês' : serie ? 'Só esta parcela' : 'Excluir', c: 'pri', f: um });
   janela('Excluir', `<p>Excluir <b>${esc(l.descricao)}</b>, ${R(l.valor)}? A exclusão fica registrada no Histórico.</p>`, bts);
 }
@@ -219,7 +230,7 @@ function excluirLanc(l, serie) {
 const MAPA = new Map(); // lançamentos desenhados na tela, por id
 function itemLanc(l, op = {}) {
   MAPA.set(l.id, l); const s = K.sinalDesp(l), rec = l.tipo === 'receita', h = hoje(), atras = !l.pago && !l.cartao_id && l.data < h && s;
-  const sub = [l.tipo === 'transferencia' ? `${por('contas', l.conta_id)?.nome || ''} → ${por('contas', l.conta_destino)?.nome || ''}` : l.tipo === 'ajuste' ? 'Acerto de saldo' : cNome(l.categoria_id), l.parcela ? `${l.parcela}/${l.parcelas}` : l.recorrente_id ? cadaTxt(por('recorrentes', l.recorrente_id)?.cada_meses) : '', l.cartao_id && !op.semCartao ? por('cartoes', l.cartao_id)?.nome : !l.cartao_id && l.pago && l.tipo !== 'transferencia' ? por('contas', l.conta_id)?.nome : '', l.cartao_id ? '' : l.forma, op.data ? (l.cartao_id ? dC(l.data) : 'vence ' + dC(l.data)) : ''].filter(Boolean).join(' · ');
+  const sub = [l.tipo === 'transferencia' ? `${por('contas', l.conta_id)?.nome || ''} → ${por('contas', l.conta_destino)?.nome || ''}` : l.tipo === 'ajuste' ? 'Acerto de saldo' : cNome(l.categoria_id), l.parcela ? `${l.parcela}/${l.parcelas}` : l.recorrente_id ? cadaTxt(por('recorrentes', l.recorrente_id)?.cada_meses) : '', l.cartao_id && !op.semCartao ? por('cartoes', l.cartao_id)?.nome : !l.cartao_id && l.pago && l.tipo !== 'transferencia' ? por('contas', l.conta_id)?.nome : '', l.cartao_id ? '' : l.forma, vaiCx(l) ? '→ ' + nomeCx(l.investimento_id) : '', op.data ? (l.cartao_id ? dC(l.data) : 'vence ' + dC(l.data)) : ''].filter(Boolean).join(' · ');
   const bt = l.cartao_id || l.tipo === 'transferencia' || l.tipo === 'ajuste' ? `<span style="width:28px;display:grid;place-items:center" class="mu">${I(l.cartao_id ? 'cartoes' : 'tr')}</span>` : `<button class="pg ${l.pago ? 'on' : ''}" data-pg="${l.id}" aria-label="${l.pago ? 'Desfazer pagamento de' : 'Marcar como pago:'} ${esc(l.descricao)}">${I('ok')}</button>`;
   return `<div class="it">${bt}<button class="tx" data-ed="${l.id}"><b>${esc(l.descricao)}</b><span><i class="dot" style="display:inline-block;width:8px;height:8px;margin-right:6px;background:${cCor(l.categoria_id)}"></i>${esc(sub)}</span>${l.obs ? `<span class="ob">${I('nota')}${esc(l.obs)}</span>` : ''}</button>${qm(l.quem)}<div class="v ${rec ? 'in' : ''}">${rec ? '+' : l.tipo === 'despesa' ? '−' : ''}${R(l.valor)}${atras ? '<small class="ou">atrasada</small>' : l.estimado ? '<small class="av">previsto</small>' : !l.pago && s && !l.cartao_id ? '<small>a pagar</small>' : rec && !l.pago && !l.cartao_id ? '<small>a receber</small>' : ''}</div></div>`;
 }
@@ -249,8 +260,8 @@ function ligarDicas() {
 function projecao(d, saldo) {
   d = { ...d, corte: null }; const h = hoje(); // a previsão conta também as assinaturas que ainda não caíram
   const base = mesAtual() < INICIO ? INICIO : mesAtual(); let s = saldo; const o = [];
-  for (let k = -6; k < 0; k++) { const m = K.somaMes(base, k); K.doMes(d, m).forEach(l => { if (l.cartao_id || l.pago) return; if (l.tipo === 'despesa') s -= N(l.valor); else if (l.tipo === 'receita' && l.data >= h) s += N(l.valor); }); D.cartoes.forEach(c => s -= K.fatura(d, c, m).falta); }
-  for (let k = 0; k < 12; k++) { const m = K.somaMes(base, k); K.doMes(d, m).forEach(l => { if (!l.cartao_id && !l.pago) s += l.tipo === 'receita' ? N(l.valor) : l.tipo === 'despesa' ? -N(l.valor) : 0; }); D.cartoes.forEach(c => s -= K.fatura(d, c, m).falta); o.push([m, K.r2(s)]); }
+  for (let k = -6; k < 0; k++) { const m = K.somaMes(base, k); K.doMes(d, m).forEach(l => { if (l.cartao_id || l.pago) return; if (l.tipo === 'despesa') s -= N(l.valor); else if (l.tipo === 'receita' && l.data >= h && !vaiCx(l)) s += N(l.valor); }); D.cartoes.forEach(c => s -= K.fatura(d, c, m).falta); }
+  for (let k = 0; k < 12; k++) { const m = K.somaMes(base, k); K.doMes(d, m).forEach(l => { if (!l.cartao_id && !l.pago) s += l.tipo === 'receita' ? (vaiCx(l) ? 0 : N(l.valor)) : l.tipo === 'despesa' ? -N(l.valor) : 0; }); D.cartoes.forEach(c => s -= K.fatura(d, c, m).falta); o.push([m, K.r2(s)]); }
   return o;
 }
 function avisos(d, x) { // só fatos calculados, do mais urgente para o menos
