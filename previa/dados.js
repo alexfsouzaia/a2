@@ -2,8 +2,9 @@
    Created by A.F. de Souza. */
 (function () {
 'use strict';
-const TABS = ['contas', 'cartoes', 'categorias', 'recorrentes', 'objetivos', 'obj_mov', 'financiamentos', 'lancamentos', 'faturas_pag', 'investimentos', 'inv_mov'];
-const D = { TABS, membros: [], indices: null, cot: {}, cotEm: 0, vivo: false, on: navigator.onLine, pend: 0, ultima: null, erroSync: null };
+const TABS = ['contas', 'cartoes', 'categorias', 'recorrentes', 'objetivos', 'obj_mov', 'financiamentos', 'lancamentos', 'faturas_pag', 'investimentos', 'inv_mov', 'projetos', 'proj_itens'];
+const NOVAS = ['projetos', 'proj_itens']; // enquanto não existirem no banco, o resto do app funciona igual
+const D = { TABS, membros: [], indices: null, cot: {}, cotEm: 0, vivo: false, on: navigator.onLine, pend: 0, ultima: null, erroSync: null, semProjetos: true };
 TABS.forEach(t => D[t] = []);
 let db, uid, bd, aviso = () => {}, falha = () => {}, canal, enviando = false, puxando = null;
 
@@ -14,7 +15,7 @@ const kvGet = k => tx('kv', 'readonly', s => s.get(k));
 const kvSet = (k, v) => tx('kv', 'readwrite', s => { s.put(v, k); });
 const filaLer = () => new Promise((ok, no) => { const out = [], t = bd.transaction('fila'), c = t.objectStore('fila').openCursor(); c.onsuccess = () => { const x = c.result; if (x) { out.push({ k: x.key, ...x.value }); x.continue(); } else ok(out); }; c.onerror = () => no(c.error); });
 let tg; const guardar = () => { clearTimeout(tg); tg = setTimeout(guardarJa, 400); };
-const guardarJa = () => bd && kvSet('dados', { membros: D.membros, ultima: D.ultima, ...Object.fromEntries(TABS.map(t => [t, D[t]])) }).catch(console.error);
+const guardarJa = () => bd && kvSet('dados', { membros: D.membros, ultima: D.ultima, semProjetos: D.semProjetos, ...Object.fromEntries(TABS.map(t => [t, D[t]])) }).catch(console.error);
 
 /* ---------- aplicar uma mudança na memória ---------- */
 function aplicar(op) {
@@ -26,6 +27,8 @@ function aplicar(op) {
     if (op.t === 'inv_mov') D.inv_mov = D.inv_mov.filter(m => m.lote_id !== op.id);
     if (op.t === 'investimentos') D.inv_mov = D.inv_mov.filter(m => m.investimento_id !== op.id);
     if (op.t === 'objetivos') { D.obj_mov = D.obj_mov.filter(m => m.objetivo_id !== op.id); D.investimentos.forEach(v => { if (v.objetivo_id === op.id) v.objetivo_id = null; }); }
+    if (op.t === 'projetos') { const its = D.proj_itens.filter(i => i.projeto_id === op.id).map(i => i.id); D.proj_itens = D.proj_itens.filter(i => i.projeto_id !== op.id); D.lancamentos.forEach(v => { if (its.includes(v.proj_item_id)) v.proj_item_id = null; }); }
+    if (op.t === 'proj_itens') D.lancamentos.forEach(v => { if (v.proj_item_id === op.id) v.proj_item_id = null; });
     if (op.t === 'recorrentes') D.lancamentos.forEach(v => { if (v.recorrente_id === op.id) v.recorrente_id = null; });
     if (op.t === 'financiamentos') D.lancamentos.forEach(v => { if (v.financiamento_id === op.id) v.financiamento_id = null; });
   }
@@ -68,26 +71,29 @@ async function enviar() {
 
 /* ---------- trazer do banco ---------- */
 async function tudo(t) { let a = []; for (let i = 0; ; i += 1000) { const { data, error, status } = await db.from('a2_' + t).select('*').order('id').range(i, i + 999); if (error) { error.status = status; throw error; } a = a.concat(data); if (data.length < 1000) return a; } }
+const semTabela = e => e?.status === 404 || /PGRST205|42P01/.test(e?.code || '');
 function puxar() {
   if (puxando) return puxando;
   return puxando = (async () => {
     try {
-      const [m, ...r] = await Promise.all([db.from('a2_membros').select('*').order('criado_em').then(x => { if (x.error) throw x.error; return x.data; }), ...TABS.map(tudo)]);
-      D.membros = m; TABS.forEach((t, i) => D[t] = r[i]);
+      const [m, ...r] = await Promise.all([db.from('a2_membros').select('*').order('criado_em').then(x => { if (x.error) throw x.error; return x.data; }), ...TABS.map(t => NOVAS.includes(t) ? tudo(t).catch(e => { if (semTabela(e)) return null; throw e; }) : tudo(t))]);
+      D.membros = m; D.semProjetos = NOVAS.some(t => r[TABS.indexOf(t)] === null); TABS.forEach((t, i) => D[t] = r[i] || []); if (ligado && !D.semProjetos) ouvirNovas();
       const f = await filaLer(); f.forEach(aplicar); D.pend = f.length;
       D.on = true; D.ultima = Date.now(); guardar(); aviso('dados'); return true;
     } catch (e) { if (semRede(e)) D.on = false; else console.error(e); aviso('sync'); return false; }
     finally { puxando = null; }
   })();
 }
+let ouvirNovas = () => {};
 function ouvir() {
   if (canal) return; let t;
-  canal = db.channel('a2');
-  [...TABS, 'membros'].forEach(tab => canal.on('postgres_changes', { event: '*', schema: 'public', table: 'a2_' + tab }, async p => {
+  const liga = (c, tabs) => tabs.forEach(tab => c.on('postgres_changes', { event: '*', schema: 'public', table: 'a2_' + tab }, async p => {
     const id = p.new?.id || p.old?.id, f = await filaLer(); if (f.some(o => o.id === id && o.t === tab)) return;
     if (p.eventType === 'DELETE') aplicarDe(tab, id); else { const l = D[tab], i = l.findIndex(r => r.id === id); if (i < 0) l.push(p.new); else l[i] = p.new; }
     guardar(); clearTimeout(t); t = setTimeout(() => aviso('dados', tab), 250);
   }));
+  canal = db.channel('a2'); liga(canal, [...TABS.filter(x => !NOVAS.includes(x)), 'membros']);
+  let c2; ouvirNovas = () => { if (c2) return; c2 = db.channel('a2-projetos'); liga(c2, NOVAS); c2.subscribe(); }; if (!D.semProjetos) ouvirNovas(); // canal próprio: tabela que falta não derruba o outro
   let caiu = false;
   canal.subscribe(s => { if (s === 'SUBSCRIBED') { if (caiu) puxar(); caiu = false; } else if (s !== 'CLOSED') caiu = true; });
 }
@@ -127,9 +133,11 @@ async function historico(m) {
   try {
     const vela = async s => { const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${s}&interval=1d&limit=366`); if (!r.ok) throw new Error('Binance ' + r.status); return (await r.json()).map(k => [new Date(k[0]).toISOString().slice(0, 10), +k[4]]).filter(k => k[1] > 0); };
     const [c, u] = await Promise.all([vela(m + 'USDT'), vela('USDTBRL')]), dol = new Map(u), l = c.filter(k => dol.has(k[0])).map(([d, v]) => [d, v * dol.get(d)]); if (l.length < 2) throw new Error('sem histórico');
-    HIST[m] = { dia, l }; await kvSet('hist_' + m, HIST[m]).catch(() => {}); return l;
+    HIST[m] = { dia, l, dol: u[u.length - 1][1] }; await kvSet('hist_' + m, HIST[m]).catch(() => {}); return l;
   } catch (e) { console.warn('histórico', e); if (g) return g.l; throw e; }
 }
+// dólar em reais: o de agora ou, sem conexão ao vivo, o do último fechamento guardado
+const dolar = () => px.USDTBRL?.c || Object.values(HIST).map(h => h.dol).filter(Boolean).pop() || 0;
 let ws, px = {}, tent = 0, tRe, tPinta, tVigia, ultMsg = 0, cotSalva = 0, assinadas = '';
 const moedasDe = () => [...new Set(D.investimentos.filter(i => i.calculo === 'cripto' && i.ativo && /^[A-Z0-9]{2,8}$/.test(i.moeda || '')).map(i => i.moeda))].sort();
 function monta() {
@@ -157,7 +165,7 @@ async function aoVivo() {
 async function abrir(cliente, id, cb) {
   db = cliente; uid = id; aviso = cb.aviso; falha = cb.falha; bd = await abrirBD(id);
   navigator.storage?.persist?.().catch(() => {});
-  const g = await kvGet('dados'); if (g) { TABS.forEach(t => D[t] = g[t] || []); D.membros = g.membros || []; D.ultima = g.ultima; }
+  const g = await kvGet('dados'); if (g) { TABS.forEach(t => D[t] = g[t] || []); D.membros = g.membros || []; D.ultima = g.ultima; D.semProjetos = g.semProjetos !== false; }
   const ix = await kvGet('indices'); if (ix) D.indices = ix.dados; const ct = await kvGet('cot'); if (ct) D.cot = ct;
   const f = await filaLer(); f.forEach(aplicar); D.pend = f.length; return !!g;
 }
@@ -170,5 +178,5 @@ let ligado; function ligar() {
 }
 // sair: apaga a cópia dos dados deste aparelho
 async function limpar() { clearTimeout(tg); const n = 'a2-' + uid; bd && bd.close(); bd = null; await new Promise(r => { const q = indexedDB.deleteDatabase(n); q.onsuccess = q.onerror = q.onblocked = r; }); }
-window.Dados = { D, abrir, gravar, enviar, puxar, sincronizar, ligar, indices, cotacoes, aoVivo, historico, limpar };
+window.Dados = { D, abrir, gravar, enviar, puxar, sincronizar, ligar, indices, cotacoes, aoVivo, historico, dolar, limpar };
 })();
