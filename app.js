@@ -1,6 +1,6 @@
 /* A² — finanças da nossa casa. Telas. Created by A.F. de Souza. */
 'use strict';
-const VERSAO_APP = '23/12/2026 v3.7';
+const VERSAO_APP = '23/12/2026 v3.7.1';
 const { D, gravar } = Dados, K = Calc, N = K.N;
 let db, eu = null;
 const INICIO = '2027-01'; // os lançamentos do casal começam em janeiro de 2027
